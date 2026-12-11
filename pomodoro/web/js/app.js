@@ -1,7 +1,8 @@
 import { createState, remainingTime, transition, updateSettings } from "./timer.js";
 import { summarizeProgress } from "./progress.js";
 import { parseSettings, settingLimits } from "./settings.js";
-import { loadState, saveState } from "./storage.js";
+import { isSnapshotKey, loadState } from "./storage.js";
+import { commit, receive } from "./sync.js";
 import { completionNotice, createChime, loadPreferences, savePreferences } from "./notifier.js";
 
 const sessionLabels = { work: "作業", shortBreak: "短い休憩", longBreak: "長い休憩" };
@@ -11,6 +12,7 @@ const storageErrors = {
   corrupt: "保存データが壊れているため復元できません。この画面での変更は保存されません。",
   unsupported: "保存データの形式に対応していません。この画面での変更は保存されません。",
   unavailable: "ブラウザーの保存領域を利用できません。この画面での変更は保存されません。",
+  saveFailed: "変更を保存できませんでした。再読み込みすると最新の状態を失う場合があります。",
 };
 
 const phase = document.getElementById("phase");
@@ -34,13 +36,17 @@ const storage = {
   setItem: (key, value) => window.localStorage.setItem(key, value),
 };
 const restored = loadState(storage);
-const canSave = restored.status === "loaded" || restored.status === "empty";
 let state = restored.status === "loaded" ? restored.state : createState();
-if (!canSave) storageMessage.textContent = storageErrors[restored.status];
+let revision = restored.status === "loaded" ? restored.revision : 0;
+showStorageStatus(restored.status);
 
 const NotificationApi = typeof window.Notification === "function" ? window.Notification : null;
 const chime = createChime(window.AudioContext);
 let preferences = loadPreferences(storage);
+
+function showStorageStatus(status) {
+  storageMessage.textContent = storageErrors[status] ?? "";
+}
 
 function setText(element, text) {
   if (element.textContent !== text) element.textContent = text;
@@ -107,16 +113,15 @@ function notify(notice) {
 
 function update(action, change = (current, nowMs) => transition(current, action, nowMs)) {
   const nowMs = Date.now();
-  const previous = state;
-  state = change(state, nowMs);
+  const before = state;
+  const result = commit(storage, { state, revision }, change, nowMs);
+  ({ state, revision } = result.current);
+  const { previous } = result;
+  showStorageStatus(result.storageStatus);
   render(nowMs);
+  if (before.settings !== state.settings) fillSettingsForm();
   if (state === previous) return;
 
-  if (canSave) {
-    storageMessage.textContent = saveState(storage, state)
-      ? ""
-      : "変更を保存できませんでした。再読み込みすると最新の状態を失う場合があります。";
-  }
   announce(action, previous);
   const notice = completionNotice(previous, state, nowMs);
   if (notice) notify(notice);
@@ -216,12 +221,22 @@ toggle.addEventListener("click", () => {
   update(state.timer.status === "running" ? "pause" : "start");
 });
 reset.addEventListener("click", () => update("reset"));
+// 他のタブでの保存を検知し、通知や読み上げをせずに最新の状態を表示する。
+window.addEventListener("storage", (event) => {
+  if (event.key !== null && !isSnapshotKey(event.key)) return;
+  const before = state;
+  const result = receive(storage, { state, revision });
+  ({ state, revision } = result.current);
+  showStorageStatus(result.storageStatus);
+  render(Date.now());
+  if (before.settings !== state.settings) fillSettingsForm();
+});
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) update("tick");
 });
 
-update("tick");
 fillSettingsForm();
+update("tick");
 initializeNotifications();
 toggle.disabled = false;
 reset.disabled = false;

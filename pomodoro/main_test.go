@@ -26,6 +26,7 @@ func TestWebRoutes(t *testing.T) {
 		{"/js/storage.js", http.StatusOK, "javascript"},
 		{"/js/settings.js", http.StatusOK, "javascript"},
 		{"/js/notifier.js", http.StatusOK, "javascript"},
+		{"/js/sync.js", http.StatusOK, "javascript"},
 		{"/js/", http.StatusNotFound, ""},
 		{"/js/missing.js", http.StatusNotFound, ""},
 		{"/missing", http.StatusNotFound, ""},

@@ -4,6 +4,7 @@ import { createState, remainingTime, transition, updateSettings } from "../web/j
 import { summarizeProgress } from "../web/js/progress.js";
 import { loadState, saveState } from "../web/js/storage.js";
 import { defaultSettings, parseSettings } from "../web/js/settings.js";
+import { commit, mergeHistory, receive, reconcile } from "../web/js/sync.js";
 import {
   completionNotice, defaultPreferences, loadPreferences, savePreferences, staleCompletionMs,
 } from "../web/js/notifier.js";
@@ -24,7 +25,7 @@ test("一時停止中は時間が減らず、保存して再開しても残り�
   const storage = memoryStorage();
   const running = transition(createState(), "start", midnight);
   const paused = transition(running, "pause", midnight + 7 * minute);
-  assert.equal(saveState(storage, paused), true);
+  assert.equal(saveState(storage, paused, 1), true);
 
   const resumeAt = midnight + 30 * minute;
   const { state: restored } = loadState(storage);
@@ -61,7 +62,7 @@ test("日付をまたいで復元しても4回目の作業後は15分の休憩�
   }
 
   state = transition(state, "start", now);
-  assert.equal(saveState(storage, state), true);
+  assert.equal(saveState(storage, state, 1), true);
   const { state: restored } = loadState(storage);
   const late = midnight + day + 60 * minute;
   const completed = transition(restored, "tick", late);
@@ -77,7 +78,7 @@ test("日付をまたいで復元しても4回目の作業後は15分の休憩�
   });
   assert.equal(completed.history.at(-1).completedAt, midnight + 1_000);
 
-  assert.equal(saveState(storage, completed), true);
+  assert.equal(saveState(storage, completed, 1), true);
   const { state: restoredBreak } = loadState(storage);
   assert.equal(transition(restoredBreak, "tick", late + minute), restoredBreak);
   state = transition(restoredBreak, "start", late);
@@ -123,7 +124,7 @@ test("未保存・破損・未対応の形式・ブラウザーの保存拒否�
   const unavailable = { getItem() { throw new DOMException("Blocked", "SecurityError"); } };
   assert.equal(loadState(unavailable).status, "unavailable");
   const full = { setItem() { throw new DOMException("Full", "QuotaExceededError"); } };
-  assert.equal(saveState(full, createState()), false);
+  assert.equal(saveState(full, createState(), 1), false);
 });
 
 test("復元時は重複した完了履歴を拒否する", () => {
@@ -131,7 +132,7 @@ test("復元時は重複した完了履歴を拒否する", () => {
   const running = transition(createState(), "start", midnight);
   const completed = transition(running, "tick", midnight + 25 * minute);
   const duplicate = [...completed.history, ...completed.history];
-  assert.equal(saveState(storage, { ...completed, history: duplicate }), true);
+  assert.equal(saveState(storage, { ...completed, history: duplicate }, 1), true);
   assert.equal(loadState(storage).status, "corrupt");
 });
 
@@ -186,7 +187,7 @@ test("長い休憩までの回数を変えても完了数を引き継ぎ、作�
   assert.equal(state.cycleCount, 3);
 
   state = updateSettings(state, { ...defaultSettings, workMinutes: 50, longBreakInterval: 2 });
-  assert.equal(saveState(storage, state), true);
+  assert.equal(saveState(storage, state, 1), true);
   state = loadState(storage).state;
   state = transition(state, "start", now);
   now += 50 * minute;
@@ -259,4 +260,83 @@ test("通知の設定は保存して復元し、不正な値や保存失敗で�
   assert.deepEqual(loadPreferences(blocked), defaultPreferences);
   const full = { setItem() { throw new DOMException("Full", "QuotaExceededError"); } };
   assert.equal(savePreferences(full, defaultPreferences), false);
+});
+
+function openTab(storage) {
+  const loaded = loadState(storage);
+  return loaded.status === "loaded"
+    ? { state: loaded.state, revision: loaded.revision }
+    : { state: createState(), revision: 0 };
+}
+
+function apply(storage, tab, action, nowMs) {
+  return commit(storage, tab, (current, now) => transition(current, action, now), nowMs);
+}
+
+test("バージョン2の保存データは更新番号0で移行する", () => {
+  const { settings, cycleCount, timer, history } = createState();
+  const data = JSON.stringify({ version: 2, settings, cycleCount, timer, history });
+  const result = loadState({ getItem: () => data });
+  assert.equal(result.status, "loaded");
+  assert.equal(result.revision, 0);
+  assert.deepEqual(result.state, createState());
+});
+
+test("完了履歴はセッションIDで重複を除き、保存側に無い過去の完了だけを統合する", () => {
+  const entry = (sessionId) => ({ sessionId, completedAt: midnight + sessionId, durationMs: 25 * minute });
+  assert.deepEqual(mergeHistory([entry(3), entry(1)], [entry(1), entry(2)]), [entry(1), entry(2), entry(3)]);
+
+  const stored = { ...createState(), timer: { ...createState().timer, sessionId: 4 }, history: [entry(1), entry(3)] };
+  const local = { ...createState(), history: [entry(1), entry(2), entry(5)] };
+  assert.deepEqual(reconcile(stored, local).history, [entry(1), entry(2), entry(3)]);
+  assert.equal(reconcile(stored, { ...local, history: [entry(1)] }), stored);
+});
+
+test("他のタブで新しい状態が保存されていれば、古い状態のタブの操作はそれに重ねて保存する", () => {
+  const storage = memoryStorage();
+  let tabA = openTab(storage);
+  let tabB = openTab(storage);
+
+  tabA = apply(storage, tabA, "start", midnight).current;
+  assert.equal(tabA.revision, 1);
+  tabB = receive(storage, tabB).current;
+  assert.equal(tabB.state.timer.status, "running");
+
+  tabA = apply(storage, tabA, "pause", midnight + minute).current;
+  // タブBは一時停止を受け取る前に操作しても、古い「実行中」で上書きしない。
+  const result = apply(storage, tabB, "reset", midnight + 2 * minute);
+  assert.equal(result.previous.timer.status, "paused");
+  assert.equal(result.current.state.timer.status, "idle");
+  assert.equal(result.current.revision, 3);
+  assert.equal(loadState(storage).revision, 3);
+});
+
+test("両方のタブで完了を検知しても、完了は1回だけ記録し通知の基準は保存済みの状態になる", () => {
+  const storage = memoryStorage();
+  let tabA = apply(storage, openTab(storage), "start", midnight).current;
+  let tabB = openTab(storage);
+  const end = midnight + 25 * minute;
+
+  const resultA = apply(storage, tabA, "tick", end + 100);
+  assert.equal(resultA.current.state.history.length, 1);
+  assert.notEqual(resultA.previous.timer.sessionId, resultA.current.state.timer.sessionId);
+
+  const resultB = apply(storage, tabB, "tick", end + 200);
+  assert.equal(resultB.saved, false);
+  assert.equal(resultB.previous, resultB.current.state);
+  assert.equal(resultB.current.state.history.length, 1);
+  assert.equal(loadState(storage).state.history.length, 1);
+});
+
+test("他のタブで保存データが壊れたら、上書きせずに状態を返す", () => {
+  const storage = memoryStorage();
+  const tab = apply(storage, openTab(storage), "start", midnight).current;
+  storage.setItem("pomodoro.snapshot", "{");
+
+  assert.equal(receive(storage, tab).storageStatus, "corrupt");
+  const result = apply(storage, tab, "pause", midnight + minute);
+  assert.equal(result.storageStatus, "corrupt");
+  assert.equal(result.saved, false);
+  assert.equal(result.current.state.timer.status, "paused");
+  assert.equal(storage.getItem("pomodoro.snapshot"), "{");
 });

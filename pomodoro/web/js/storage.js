@@ -8,7 +8,7 @@ import {
 } from "./settings.js";
 
 const storageKey = "pomodoro.snapshot";
-const version = 2;
+const version = 3;
 const legacyLongBreakInterval = 4;
 
 function isRecord(value) {
@@ -76,6 +76,10 @@ function migrateFromVersion1({ timer, history }) {
   };
 }
 
+function migrateFromVersion2({ settings, cycleCount, timer, history }) {
+  return { settings, cycleCount, timer, history };
+}
+
 function isStorageAccessError(error) {
   return error instanceof DOMException && error.name === "SecurityError";
 }
@@ -100,20 +104,30 @@ export function loadState(storage) {
   if (!isRecord(snapshot) || !isPositiveInteger(snapshot.version)) return { status: "corrupt" };
 
   let state;
+  let revision = 0;
   if (snapshot.version === 1) {
     state = migrateFromVersion1(snapshot);
+  } else if (snapshot.version === 2) {
+    state = migrateFromVersion2(snapshot);
   } else if (snapshot.version === version) {
     const { settings, cycleCount, timer, history } = snapshot;
     state = { settings, cycleCount, timer, history };
+    revision = snapshot.revision;
   } else {
     return { status: "unsupported" };
   }
-  if (state === null || !isValidState(state)) return { status: "corrupt" };
-  return { status: "loaded", state };
+  if (state === null || !Number.isSafeInteger(revision) || revision < 0 || !isValidState(state)) {
+    return { status: "corrupt" };
+  }
+  return { status: "loaded", state, revision };
 }
 
-export function saveState(storage, { settings, cycleCount, timer, history }) {
-  const data = JSON.stringify({ version, settings, cycleCount, timer, history });
+export function isSnapshotKey(key) {
+  return key === storageKey;
+}
+
+export function saveState(storage, { settings, cycleCount, timer, history }, revision) {
+  const data = JSON.stringify({ version, revision, settings, cycleCount, timer, history });
   try {
     storage.setItem(storageKey, data);
   } catch (error) {
