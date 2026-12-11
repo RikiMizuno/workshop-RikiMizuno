@@ -1,23 +1,19 @@
-export const sessionDurations = Object.freeze({
-  work: 25 * 60_000,
-  shortBreak: 5 * 60_000,
-  longBreak: 15 * 60_000,
-});
+import { defaultSettings, sessionDuration } from "./settings.js";
 
-const workSessionsPerCycle = 4;
-
-function idleTimer(sessionId, kind) {
+function idleTimer(sessionId, kind, settings) {
+  const durationMs = sessionDuration(settings, kind);
   return {
     sessionId,
     kind,
     status: "idle",
     endsAt: null,
-    remainingMs: sessionDurations[kind],
+    durationMs,
+    remainingMs: durationMs,
   };
 }
 
-export function createState() {
-  return { timer: idleTimer(1, "work"), history: [] };
+export function createState(settings = defaultSettings) {
+  return { settings, cycleCount: 0, timer: idleTimer(1, "work", settings), history: [] };
 }
 
 export function remainingTime(timer, nowMs) {
@@ -25,20 +21,35 @@ export function remainingTime(timer, nowMs) {
   return Math.max(0, Math.min(timer.remainingMs, timer.endsAt - nowMs));
 }
 
-function complete({ timer, history }) {
+function complete(state) {
+  const { timer, settings } = state;
   const nextId = timer.sessionId + 1;
   if (timer.kind !== "work") {
-    return { timer: idleTimer(nextId, "work"), history };
+    return { ...state, timer: idleTimer(nextId, "work", settings) };
   }
 
-  const isLongBreak = (history.length + 1) % workSessionsPerCycle === 0;
+  // 回数を減らす設定変更があっても、それまでの完了数を引き継いで判定する。
+  const count = state.cycleCount + 1;
+  const isLongBreak = count >= settings.longBreakInterval;
   return {
-    timer: idleTimer(nextId, isLongBreak ? "longBreak" : "shortBreak"),
-    history: [...history, {
+    ...state,
+    cycleCount: isLongBreak ? 0 : count,
+    timer: idleTimer(nextId, isLongBreak ? "longBreak" : "shortBreak", settings),
+    history: [...state.history, {
       sessionId: timer.sessionId,
       completedAt: timer.endsAt,
-      durationMs: sessionDurations.work,
+      durationMs: timer.durationMs,
     }],
+  };
+}
+
+// 待機中のセッションにはすぐ反映し、実行中・一時停止中のセッションは次から反映する。
+export function updateSettings(state, settings) {
+  const { timer } = state;
+  return {
+    ...state,
+    settings,
+    timer: timer.status === "idle" ? idleTimer(timer.sessionId, timer.kind, settings) : timer,
   };
 }
 
@@ -69,10 +80,7 @@ export function transition(state, action, nowMs) {
       };
     case "reset":
       if (timer.status === "idle") return state;
-      return {
-        ...state,
-        timer: idleTimer(timer.sessionId, timer.kind),
-      };
+      return { ...state, timer: idleTimer(timer.sessionId, timer.kind, state.settings) };
     case "tick":
       return state;
     default:

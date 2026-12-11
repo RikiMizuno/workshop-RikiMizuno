@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createState, remainingTime, transition } from "../web/js/timer.js";
+import { createState, remainingTime, transition, updateSettings } from "../web/js/timer.js";
 import { summarizeProgress } from "../web/js/progress.js";
 import { loadState, saveState } from "../web/js/storage.js";
+import { defaultSettings, parseSettings } from "../web/js/settings.js";
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -114,7 +115,7 @@ test("今日の進捗は日付の始まりを含み、翌日の始まりを含�
 test("未保存・破損・未対応の形式・ブラウザーの保存拒否を区別する", () => {
   assert.equal(loadState(memoryStorage()).status, "empty");
   assert.equal(loadState({ getItem: () => "{" }).status, "corrupt");
-  assert.equal(loadState({ getItem: () => '{"version":2}' }).status, "unsupported");
+  assert.equal(loadState({ getItem: () => '{"version":99}' }).status, "unsupported");
 
   const unavailable = { getItem() { throw new DOMException("Blocked", "SecurityError"); } };
   assert.equal(loadState(unavailable).status, "unavailable");
@@ -129,4 +130,88 @@ test("復元時は重複した完了履歴を拒否する", () => {
   const duplicate = [...completed.history, ...completed.history];
   assert.equal(saveState(storage, { ...completed, history: duplicate }), true);
   assert.equal(loadState(storage).status, "corrupt");
+});
+
+test("待機中の設定変更はすぐ反映し、実行中の変更は次のセッションから反映する", () => {
+  const settings = { ...defaultSettings, workMinutes: 50, shortBreakMinutes: 10 };
+  const idle = updateSettings(createState(), settings);
+  assert.equal(remainingTime(idle.timer, midnight), 50 * minute);
+
+  let state = transition(createState(), "start", midnight);
+  state = updateSettings(state, settings);
+  assert.equal(remainingTime(state.timer, midnight + minute), 24 * minute);
+  state = transition(state, "pause", midnight + 2 * minute);
+  state = updateSettings(state, { ...settings, workMinutes: 40 });
+  assert.equal(state.timer.remainingMs, 23 * minute);
+  assert.equal(state.timer.durationMs, 25 * minute);
+
+  state = transition(state, "start", midnight + 10 * minute);
+  state = transition(state, "tick", midnight + 33 * minute);
+  assert.equal(state.timer.kind, "shortBreak");
+  assert.equal(remainingTime(state.timer, midnight + 33 * minute), 10 * minute);
+  assert.equal(state.history[0].durationMs, 25 * minute);
+});
+
+test("設定は範囲外の値や数値以外を拒否し、項目ごとにエラーを返す", () => {
+  assert.deepEqual(parseSettings({
+    workMinutes: "30", shortBreakMinutes: " 5 ", longBreakMinutes: "20", longBreakInterval: "3",
+  }), { settings: { workMinutes: 30, shortBreakMinutes: 5, longBreakMinutes: 20, longBreakInterval: 3 } });
+
+  const { errors } = parseSettings({
+    workMinutes: "0", shortBreakMinutes: "31", longBreakMinutes: "1.5", longBreakInterval: "abc",
+  });
+  assert.deepEqual(Object.keys(errors), [
+    "workMinutes", "shortBreakMinutes", "longBreakMinutes", "longBreakInterval",
+  ]);
+  assert.match(errors.workMinutes, /1〜60/);
+  assert.ok(parseSettings({ ...defaultSettings, longBreakInterval: "" }).errors.longBreakInterval);
+});
+
+test("長い休憩までの回数を変えても完了数を引き継ぎ、作業時間は当時の設定で集計する", () => {
+  const storage = memoryStorage();
+  let state = createState();
+  let now = midnight;
+  for (let i = 0; i < 3; i += 1) {
+    state = transition(state, "start", now);
+    now += state.timer.durationMs;
+    state = transition(state, "tick", now);
+    state = transition(state, "start", now);
+    now += state.timer.durationMs;
+    state = transition(state, "tick", now);
+    if (i === 0) state = updateSettings(state, { ...defaultSettings, workMinutes: 50 });
+  }
+  assert.equal(state.cycleCount, 3);
+
+  state = updateSettings(state, { ...defaultSettings, workMinutes: 50, longBreakInterval: 2 });
+  assert.equal(saveState(storage, state), true);
+  state = loadState(storage).state;
+  state = transition(state, "start", now);
+  now += 50 * minute;
+  state = transition(state, "tick", now);
+  assert.equal(state.timer.kind, "longBreak");
+  assert.equal(state.cycleCount, 0);
+  assert.deepEqual(summarizeProgress(state.history, midnight, midnight + day), {
+    completed: 4, focusTimeMs: (25 + 50 + 50 + 50) * minute,
+  });
+});
+
+test("バージョン1の保存データは初期値の設定で移行し、履歴と回数を引き継ぐ", () => {
+  const legacy = {
+    version: 1,
+    timer: {
+      sessionId: 7, kind: "work", status: "paused", endsAt: null, remainingMs: 10 * minute,
+    },
+    history: [1, 3, 5].map((sessionId) => ({
+      sessionId, completedAt: midnight + sessionId * minute, durationMs: 25 * minute,
+    })),
+  };
+  const result = loadState({ getItem: () => JSON.stringify(legacy) });
+  assert.equal(result.status, "loaded");
+  assert.deepEqual(result.state.settings, defaultSettings);
+  assert.equal(result.state.cycleCount, 3);
+  assert.equal(result.state.timer.durationMs, 25 * minute);
+  assert.equal(result.state.history.length, 3);
+
+  const completed = transition(transition(result.state, "start", midnight), "tick", midnight + 10 * minute);
+  assert.equal(completed.timer.kind, "longBreak");
 });

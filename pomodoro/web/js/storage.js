@@ -1,7 +1,15 @@
-import { sessionDurations } from "./timer.js";
+import {
+  defaultSettings,
+  isSessionKind,
+  isValidDuration,
+  isValidSettings,
+  sessionDuration,
+  settingLimits,
+} from "./settings.js";
 
 const storageKey = "pomodoro.snapshot";
-const version = 1;
+const version = 2;
+const legacyLongBreakInterval = 4;
 
 function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -15,17 +23,17 @@ function isTimestamp(value) {
   return isPositiveInteger(value) && Number.isFinite(new Date(value).getTime());
 }
 
-function isValidTimer(timer) {
-  if (!isRecord(timer) || !isPositiveInteger(timer.sessionId)
-      || typeof timer.kind !== "string" || !Object.hasOwn(sessionDurations, timer.kind)
-      || !isPositiveInteger(timer.remainingMs)
-      || timer.remainingMs > sessionDurations[timer.kind]) {
+function isValidTimer(timer, settings) {
+  if (!isRecord(timer) || !isPositiveInteger(timer.sessionId) || !isSessionKind(timer.kind)
+      || !isValidDuration(timer.kind, timer.durationMs)
+      || !isPositiveInteger(timer.remainingMs) || timer.remainingMs > timer.durationMs) {
     return false;
   }
 
   switch (timer.status) {
     case "idle":
-      return timer.endsAt === null && timer.remainingMs === sessionDurations[timer.kind];
+      return timer.endsAt === null && timer.remainingMs === timer.durationMs
+        && timer.durationMs === sessionDuration(settings, timer.kind);
     case "paused":
       return timer.endsAt === null;
     case "running":
@@ -42,12 +50,30 @@ function isValidHistory(history, currentSessionId) {
     // IDの昇順と現在のセッションより前であることを検証し、二重計上を防ぐ。
     if (!isRecord(entry) || !isPositiveInteger(entry.sessionId)
         || entry.sessionId <= previousId || entry.sessionId >= currentSessionId
-        || !isTimestamp(entry.completedAt) || entry.durationMs !== sessionDurations.work) {
+        || !isTimestamp(entry.completedAt) || !isValidDuration("work", entry.durationMs)) {
       return false;
     }
     previousId = entry.sessionId;
   }
   return true;
+}
+
+function isValidState({ settings, cycleCount, timer, history }) {
+  return isValidSettings(settings)
+    && Number.isInteger(cycleCount) && cycleCount >= 0
+    && cycleCount < settingLimits.longBreakInterval.max
+    && isValidTimer(timer, settings) && isValidHistory(history, timer?.sessionId);
+}
+
+// バージョン1は時間が固定だったため、初期値の設定と完了数から回数を補う。
+function migrateFromVersion1({ timer, history }) {
+  if (!isRecord(timer) || !isSessionKind(timer.kind) || !Array.isArray(history)) return null;
+  return {
+    settings: defaultSettings,
+    cycleCount: history.length % legacyLongBreakInterval,
+    timer: { ...timer, durationMs: sessionDuration(defaultSettings, timer.kind) },
+    history,
+  };
 }
 
 function isStorageAccessError(error) {
@@ -72,17 +98,22 @@ export function loadState(storage) {
     return { status: "corrupt" };
   }
   if (!isRecord(snapshot) || !isPositiveInteger(snapshot.version)) return { status: "corrupt" };
-  if (snapshot.version !== version) return { status: "unsupported" };
 
-  const { timer, history } = snapshot;
-  if (!isValidTimer(timer) || !isValidHistory(history, timer.sessionId)) {
-    return { status: "corrupt" };
+  let state;
+  if (snapshot.version === 1) {
+    state = migrateFromVersion1(snapshot);
+  } else if (snapshot.version === version) {
+    const { settings, cycleCount, timer, history } = snapshot;
+    state = { settings, cycleCount, timer, history };
+  } else {
+    return { status: "unsupported" };
   }
-  return { status: "loaded", state: { timer, history } };
+  if (state === null || !isValidState(state)) return { status: "corrupt" };
+  return { status: "loaded", state };
 }
 
-export function saveState(storage, { timer, history }) {
-  const data = JSON.stringify({ version, timer, history });
+export function saveState(storage, { settings, cycleCount, timer, history }) {
+  const data = JSON.stringify({ version, settings, cycleCount, timer, history });
   try {
     storage.setItem(storageKey, data);
   } catch (error) {
