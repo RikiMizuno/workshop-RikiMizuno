@@ -118,6 +118,85 @@ button:disabled { opacity: 0.6; cursor: default; }
   overflow-wrap: anywhere;
 }
 
+.settings {
+  margin-block-start: 16px;
+  padding: 16px 20px;
+  border-radius: 16px;
+  background: var(--panel);
+}
+
+.settings summary {
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.settings summary:focus-visible { outline: 3px solid var(--accent-text); outline-offset: 3px; }
+
+.settings form { display: grid; gap: 16px; margin-block-start: 16px; }
+
+.settings fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.settings legend {
+  padding: 0;
+  margin-block-end: 8px;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.field { display: grid; gap: 4px; }
+.field label { font-size: 0.875rem; }
+
+.field input {
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding-inline: 12px;
+  border: 2px solid #c9c8e6;
+  border-radius: 10px;
+  background: #fff;
+  font: inherit;
+}
+
+.field input:focus-visible { outline: 3px solid var(--accent-text); outline-offset: 1px; }
+.field input[aria-invalid="true"] { border-color: #b3261e; }
+
+.field-error {
+  margin: 0;
+  color: #8d242c;
+  font-size: 0.8125rem;
+}
+
+.field-error:empty { display: none; }
+.settings-status { margin: 0; color: var(--muted); font-size: 0.875rem; }
+.settings-status:empty { display: none; }
+
+.settings .notification-settings { margin-block-start: 20px; }
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 44px;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.check input {
+  inline-size: 20px;
+  block-size: 20px;
+  margin: 0;
+  accent-color: var(--accent-text);
+}
+
+.check input:focus-visible { outline: 3px solid var(--accent-text); outline-offset: 2px; }
+.check:has(input:disabled) { color: var(--muted); cursor: default; }
+
 .visually-hidden {
   position: absolute;
   inline-size: 1px;
