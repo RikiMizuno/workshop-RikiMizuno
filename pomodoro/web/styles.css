@@ -1,0 +1,130 @@
+:root {
+  color-scheme: light;
+  --text: #303030;
+  --muted: #585861;
+  --accent: #747de7;
+  --accent-text: #4949a5;
+  --card: #f6f5fb;
+  --panel: #eae9fa;
+  font-family: system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-block-size: 100svh;
+  display: grid;
+  place-items: center;
+  padding: clamp(16px, 5vw, 32px);
+  background: linear-gradient(135deg, #7473cc, #6454a6);
+  color: var(--text);
+}
+
+.card {
+  inline-size: min(100%, 400px);
+  min-inline-size: 0;
+  padding: 32px clamp(16px, 6vw, 30px) 24px;
+  border-radius: 20px;
+  background: var(--card);
+  box-shadow: 0 16px 40px rgb(38 32 91 / 22%);
+}
+
+h1 { margin: 0; font-size: 1.25rem; }
+
+.storage-message { color: #8d242c; }
+.storage-message:empty { margin: 0; }
+
+.timer {
+  margin-block: 36px 38px;
+  text-align: center;
+}
+
+.phase {
+  margin: 0 0 22px;
+  color: var(--muted);
+  font-size: 1.125rem;
+}
+
+.dial {
+  inline-size: min(100%, 200px);
+  aspect-ratio: 1;
+  margin-inline: auto;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.dial > * { grid-area: 1 / 1; }
+.dial svg { display: block; inline-size: 100%; }
+.dial circle { fill: none; stroke-width: 20; }
+.track { stroke: #e8eaee; }
+.ring { stroke: var(--accent); }
+
+.time {
+  font-size: clamp(1.625rem, 9vw, 2.375rem);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 14px;
+  margin-block-start: 30px;
+}
+
+button {
+  min-block-size: 52px;
+  padding-inline: 22px;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+button:focus-visible { outline: 3px solid var(--accent-text); outline-offset: 3px; }
+button:disabled { opacity: 0.6; cursor: default; }
+.primary { background: linear-gradient(135deg, #5d60c6, #6d489d); color: #fff; }
+.secondary { border-color: var(--accent); background: #fff; color: var(--accent-text); }
+
+.progress {
+  padding: 20px;
+  border-radius: 16px;
+  background: var(--panel);
+}
+
+.progress h2 { margin: 0 0 16px; font-size: 1rem; }
+
+.progress dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  text-align: center;
+}
+
+.progress dl div { display: grid; align-content: start; gap: 4px; }
+.progress dt { color: var(--muted); font-size: 0.8125rem; }
+.progress dd {
+  margin: 0;
+  grid-row: 1;
+  font-size: clamp(1.125rem, 5vw, 1.5rem);
+  font-weight: 800;
+  color: var(--accent-text);
+  overflow-wrap: anywhere;
+}
+
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

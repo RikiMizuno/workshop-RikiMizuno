@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ポモドーロタイマー</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/js/app.js"></script>
+</head>
+<body>
+  <main class="card">
+    <h1>ポモドーロタイマー</h1>
+    <noscript><p>タイマーの利用にはJavaScriptが必要です。</p></noscript>
+    <p class="storage-message" id="storage-message" role="alert"></p>
+
+    <div class="timer">
+      <p class="phase" id="phase">作業（待機中）</p>
+      <div class="dial">
+        <svg viewBox="0 0 200 200" aria-hidden="true">
+          <circle class="track" cx="100" cy="100" r="90" />
+          <circle class="ring" id="ring" cx="100" cy="100" r="90" pathLength="100"
+            stroke-dasharray="100" stroke-dashoffset="0" transform="rotate(-90 100 100)" />
+        </svg>
+        <div class="time" role="timer" aria-label="残り時間" id="time">25:00</div>
+      </div>
+      <div class="controls">
+        <button class="primary" type="button" id="toggle" disabled>開始</button>
+        <button class="secondary" type="button" id="reset" disabled>リセット</button>
+      </div>
+      <p class="visually-hidden" id="announcement" role="status"></p>
+    </div>
+
+    <section class="progress" aria-labelledby="progress-heading">
+      <h2 id="progress-heading">今日の進捗</h2>
+      <dl>
+        <div><dt>完了</dt><dd id="completed">0</dd></div>
+        <div><dt>集中時間</dt><dd id="focus-time">0分</dd></div>
+      </dl>
+    </section>
+  </main>
+</body>
+</html>
