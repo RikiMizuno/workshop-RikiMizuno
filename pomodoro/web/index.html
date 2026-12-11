@@ -71,6 +71,19 @@
         <button class="secondary" type="submit" id="save-settings" disabled>設定を保存</button>
         <p class="settings-status" id="settings-status" role="status"></p>
       </form>
+
+      <fieldset class="notification-settings">
+        <legend>通知</legend>
+        <label class="check">
+          <input type="checkbox" id="sound-enabled" disabled>
+          完了時に通知音を鳴らす
+        </label>
+        <label class="check">
+          <input type="checkbox" id="desktop-enabled" disabled>
+          完了時にブラウザー通知を表示する
+        </label>
+        <p class="settings-status" id="notification-status" role="status"></p>
+      </fieldset>
     </details>
   </main>
 </body>

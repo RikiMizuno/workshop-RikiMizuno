@@ -2,6 +2,7 @@ import { createState, remainingTime, transition, updateSettings } from "./timer.
 import { summarizeProgress } from "./progress.js";
 import { parseSettings, settingLimits } from "./settings.js";
 import { loadState, saveState } from "./storage.js";
+import { completionNotice, createChime, loadPreferences, savePreferences } from "./notifier.js";
 
 const sessionLabels = { work: "作業", shortBreak: "短い休憩", longBreak: "長い休憩" };
 const phaseSuffixes = { idle: "（待機中）", running: "中", paused: "（一時停止中）" };
@@ -24,6 +25,9 @@ const storageMessage = document.getElementById("storage-message");
 const settingsForm = document.getElementById("settings-form");
 const saveSettingsButton = document.getElementById("save-settings");
 const settingsStatus = document.getElementById("settings-status");
+const soundEnabled = document.getElementById("sound-enabled");
+const desktopEnabled = document.getElementById("desktop-enabled");
+const notificationStatus = document.getElementById("notification-status");
 
 const storage = {
   getItem: (key) => window.localStorage.getItem(key),
@@ -33,6 +37,10 @@ const restored = loadState(storage);
 const canSave = restored.status === "loaded" || restored.status === "empty";
 let state = restored.status === "loaded" ? restored.state : createState();
 if (!canSave) storageMessage.textContent = storageErrors[restored.status];
+
+const NotificationApi = typeof window.Notification === "function" ? window.Notification : null;
+const chime = createChime(window.AudioContext);
+let preferences = loadPreferences(storage);
 
 function setText(element, text) {
   if (element.textContent !== text) element.textContent = text;
@@ -85,6 +93,18 @@ function announce(action, previous) {
   }
 }
 
+function notify(notice) {
+  if (preferences.sound) chime.play();
+  if (!preferences.desktop || NotificationApi?.permission !== "granted") return;
+  try {
+    // 複数タブで同じセッションの通知が重ならないよう、セッションIDをタグにする。
+    new NotificationApi(notice.title, { body: notice.body, tag: `pomodoro-${notice.sessionId}`, lang: "ja" });
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    notificationStatus.textContent = "このブラウザーではページからブラウザー通知を表示できません。";
+  }
+}
+
 function update(action, change = (current, nowMs) => transition(current, action, nowMs)) {
   const nowMs = Date.now();
   const previous = state;
@@ -98,7 +118,59 @@ function update(action, change = (current, nowMs) => transition(current, action,
       : "変更を保存できませんでした。再読み込みすると最新の状態を失う場合があります。";
   }
   announce(action, previous);
+  const notice = completionNotice(previous, state, nowMs);
+  if (notice) notify(notice);
 }
+
+function setPreferences(changes) {
+  preferences = { ...preferences, ...changes };
+  if (!savePreferences(storage, preferences)) {
+    notificationStatus.textContent = "通知の設定を保存できませんでした。再読み込みすると元に戻ります。";
+  }
+}
+
+function initializeNotifications() {
+  soundEnabled.checked = preferences.sound;
+  soundEnabled.disabled = !chime.supported;
+  if (!chime.supported) notificationStatus.textContent = "このブラウザーは通知音に対応していません。";
+
+  if (!NotificationApi) {
+    desktopEnabled.disabled = true;
+    if (preferences.desktop) setPreferences({ desktop: false });
+    notificationStatus.textContent = "このブラウザーはブラウザー通知に対応していません。";
+    return;
+  }
+  if (preferences.desktop && NotificationApi.permission !== "granted") {
+    setPreferences({ desktop: false });
+    notificationStatus.textContent = "ブラウザー通知が許可されていないため、通知を表示できません。";
+  }
+  desktopEnabled.checked = preferences.desktop;
+  desktopEnabled.disabled = false;
+}
+
+soundEnabled.addEventListener("change", () => {
+  setPreferences({ sound: soundEnabled.checked });
+  if (soundEnabled.checked) chime.prepare();
+});
+
+desktopEnabled.addEventListener("change", async () => {
+  if (!desktopEnabled.checked) {
+    setPreferences({ desktop: false });
+    return;
+  }
+  // 通知の許可は、利用者がオンにしたときにだけ求める。
+  const permission = NotificationApi.permission === "default"
+    ? await NotificationApi.requestPermission()
+    : NotificationApi.permission;
+  if (permission !== "granted") {
+    desktopEnabled.checked = false;
+    setPreferences({ desktop: false });
+    notificationStatus.textContent = "ブラウザー通知が許可されていません。ブラウザーの設定で通知を許可すると利用できます。";
+    return;
+  }
+  notificationStatus.textContent = "";
+  setPreferences({ desktop: true });
+});
 
 function fillSettingsForm() {
   for (const field of Object.keys(settingLimits)) {
@@ -139,7 +211,10 @@ settingsForm.addEventListener("submit", (event) => {
     : "設定を保存しました。現在のセッションには反映されず、次のセッションから反映されます。";
 });
 
-toggle.addEventListener("click", () => update(state.timer.status === "running" ? "pause" : "start"));
+toggle.addEventListener("click", () => {
+  if (preferences.sound) chime.prepare();
+  update(state.timer.status === "running" ? "pause" : "start");
+});
 reset.addEventListener("click", () => update("reset"));
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) update("tick");
@@ -147,6 +222,7 @@ document.addEventListener("visibilitychange", () => {
 
 update("tick");
 fillSettingsForm();
+initializeNotifications();
 toggle.disabled = false;
 reset.disabled = false;
 saveSettingsButton.disabled = false;

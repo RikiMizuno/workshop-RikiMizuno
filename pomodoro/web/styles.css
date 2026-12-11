@@ -176,6 +176,27 @@ button:disabled { opacity: 0.6; cursor: default; }
 .settings-status { margin: 0; color: var(--muted); font-size: 0.875rem; }
 .settings-status:empty { display: none; }
 
+.settings .notification-settings { margin-block-start: 20px; }
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 44px;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.check input {
+  inline-size: 20px;
+  block-size: 20px;
+  margin: 0;
+  accent-color: var(--accent-text);
+}
+
+.check input:focus-visible { outline: 3px solid var(--accent-text); outline-offset: 2px; }
+.check:has(input:disabled) { color: var(--muted); cursor: default; }
+
 .visually-hidden {
   position: absolute;
   inline-size: 1px;

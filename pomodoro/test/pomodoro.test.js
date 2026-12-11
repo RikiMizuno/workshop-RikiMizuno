@@ -4,6 +4,9 @@ import { createState, remainingTime, transition, updateSettings } from "../web/j
 import { summarizeProgress } from "../web/js/progress.js";
 import { loadState, saveState } from "../web/js/storage.js";
 import { defaultSettings, parseSettings } from "../web/js/settings.js";
+import {
+  completionNotice, defaultPreferences, loadPreferences, savePreferences, staleCompletionMs,
+} from "../web/js/notifier.js";
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -214,4 +217,46 @@ test("バージョン1の保存データは初期値の設定で移行し、履�
 
   const completed = transition(transition(result.state, "start", midnight), "tick", midnight + 10 * minute);
   assert.equal(completed.timer.kind, "longBreak");
+});
+
+test("通知は実行中のセッションが完了したときだけ、完了と次のセッションを伝える", () => {
+  const running = transition(createState(), "start", midnight);
+  const end = midnight + 25 * minute;
+  const completed = transition(running, "tick", end + 500);
+  assert.deepEqual(completionNotice(running, completed, end + 500), {
+    sessionId: 1, title: "作業が完了しました", body: "次は短い休憩です。",
+  });
+
+  const paused = transition(running, "pause", midnight + minute);
+  assert.equal(completionNotice(running, paused, midnight + minute), null);
+  assert.equal(completionNotice(createState(), running, midnight), null);
+
+  // 完了後に再読み込みしても、復元した状態からは完了が発生しない。
+  const restoredAgain = transition(completed, "tick", end + 2_000);
+  assert.equal(completionNotice(completed, restoredAgain, end + 2_000), null);
+});
+
+test("ページを閉じている間に完了したセッションは、再表示時に通知しない", () => {
+  const running = transition(createState(), "start", midnight);
+  const end = midnight + 25 * minute;
+  const late = end + staleCompletionMs;
+  assert.notEqual(completionNotice(running, transition(running, "tick", late), late), null);
+  const tooLate = late + 1;
+  const completed = transition(running, "tick", tooLate);
+  assert.equal(completed.history.length, 1);
+  assert.equal(completionNotice(running, completed, tooLate), null);
+});
+
+test("通知の設定は保存して復元し、不正な値や保存失敗では初期値を使う", () => {
+  const storage = memoryStorage();
+  assert.deepEqual(loadPreferences(storage), defaultPreferences);
+  assert.equal(savePreferences(storage, { sound: false, desktop: true }), true);
+  assert.deepEqual(loadPreferences(storage), { sound: false, desktop: true });
+
+  assert.deepEqual(loadPreferences({ getItem: () => "{" }), defaultPreferences);
+  assert.deepEqual(loadPreferences({ getItem: () => '{"sound":"yes","desktop":false}' }), defaultPreferences);
+  const blocked = { getItem() { throw new DOMException("Blocked", "SecurityError"); } };
+  assert.deepEqual(loadPreferences(blocked), defaultPreferences);
+  const full = { setItem() { throw new DOMException("Full", "QuotaExceededError"); } };
+  assert.equal(savePreferences(full, defaultPreferences), false);
 });
